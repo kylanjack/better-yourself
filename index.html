@@ -181,7 +181,7 @@
 <script>
 (() => {
   'use strict';
-  const BUILD = '2.3';
+  const BUILD = '2.4';
   const SB_URL = 'https://twfrvoelwdizseunrrzj.supabase.co';
   const SB_KEY = 'sb_publishable_4ZsqPQ8cCckNizfdbugc4w_F9PDlwvD';
   const K = { me: 'by:me', cache: 'by:cache', dirty: 'by:dirty', look: 'by:look' };
@@ -261,6 +261,8 @@
   const ro = () => ui.view !== me;
   const program = p => (p && p.program && Array.isArray(p.program.days)) ? p.program : { days: [], nextId: 1 };
   const dayById = (p, id) => program(p).days.find(d => d.id === id);
+  // a day with exercises is logged set by set; a day without is a simple check-off
+  const isLog = d => !!(d && Array.isArray(d.ex) && d.ex.length);
   const sid = (pid, date, dayId) => `${pid}_${date}_${dayId}`;
   const loggedSets = arr => (arr || []).filter(s => s && has(s.r));
   const fmtSet = s => has(s.w) && Number(s.w) !== 0 ? `${s.w}×${s.r}` : `BW×${s.r}`;
@@ -420,7 +422,7 @@
     for (const d of days) {
       const date = addDays(wk, d.wd), s = getSession(p.id, date, d.id), isDone = !!(s && s.done);
       let acts = '';
-      if (d.kind === 'check') {
+      if (!isLog(d)) {
         if (!ro()) acts = isDone
           ? `<button class="btn btn-quiet" data-act="undo" data-day="${d.id}" data-date="${date}">Undo</button>`
           : `<button class="btn btn-accent" data-act="check" data-day="${d.id}" data-date="${date}">Done</button>`;
@@ -452,10 +454,10 @@
     const p = P();
     const s = ui.open && DB.sessions[ui.open];
     const d = s && s.person_id === p.id && dayById(p, s.day_id);
-    if (!s || !d || d.kind !== 'lift') {
-      const lifts = program(p).days.filter(x => x.kind === 'lift');
+    if (!s || !d || !isLog(d)) {
+      const lifts = program(p).days.filter(isLog);
       if (ro()) return `<div class="empty">Open one of ${esc(p.name)}'s workouts from the Week tab.</div>`;
-      if (!lifts.length) return `<div class="empty">No lifting days in your program.</div>`;
+      if (!lifts.length) return `<div class="empty">No days with exercises yet. Add some in Program.</div>`;
       return `<div class="hero"><h1>Log</h1></div><div class="empty"><div style="margin-bottom:12px">No workout open.</div>
         ${lifts.map(x => `<button class="btn btn-accent btn-wide mt" data-act="open" data-day="${x.id}" data-date="${today()}">Start ${esc(x.label)} today</button>`).join('')}</div>`;
     }
@@ -488,9 +490,9 @@
   }
 
   function viewLifts() {
-    const p = P(), lifts = program(p).days.filter(x => x.kind === 'lift');
+    const p = P(), lifts = program(p).days.filter(isLog);
     let h = `<div class="hero"><div><div class="kicker">${esc(p.name)}</div><h1>Lifts</h1></div></div>`;
-    if (!lifts.length) return h + `<div class="empty">No lifting days in this program.</div>`;
+    if (!lifts.length) return h + `<div class="empty">No days with exercises yet.</div>`;
     for (const d of lifts) {
       h += `<h2>${esc(d.label)}</h2><div class="list">`;
       for (const e of d.ex) {
@@ -515,8 +517,8 @@
       h += `<div class="card pday"><div class="lab">${WD[d.wd]}</div>`;
       h += R ? `<div class="ex-name mt" style="margin-top:4px">${esc(d.label)}</div>`
         : `<input class="field mt" style="margin-top:6px" data-pf="label" data-day="${d.id}" value="${esc(d.label)}">`;
-      if (d.kind === 'lift') {
-        d.ex.forEach((e, i) => {
+      {
+        (d.ex || []).forEach((e, i) => {
           if (R) { h += `<div class="pex"><div class="ex-name">${esc(e.name)}</div><div class="ex-meta">${e.sets} sets · ${e.lo}–${e.hi} reps</div></div>`; return; }
           const dk = 'del:' + e.id;
           h += `<div class="pex"><input class="field" data-pf="name" data-day="${d.id}" data-ex="${e.id}" value="${esc(e.name)}">
@@ -603,7 +605,7 @@
       case 'move': { const d = dayById(mine, day), i = d.ex.findIndex(e => e.id === exId), j = i + n;
         if (j >= 0 && j < d.ex.length) { [d.ex[i], d.ex[j]] = [d.ex[j], d.ex[i]]; touchPerson(mine); } break; }
       case 'delex': { if (!armConfirm('del:' + exId)) return; const d = dayById(mine, day); d.ex = d.ex.filter(e => e.id !== exId); touchPerson(mine); break; }
-      case 'addex': { const pr = program(mine), d = dayById(mine, day); pr.nextId = pr.nextId || 1;
+      case 'addex': { const pr = program(mine), d = dayById(mine, day); pr.nextId = pr.nextId || 1; d.ex = d.ex || [];
         d.ex.push({ id: 'x' + (pr.nextId++), name: 'New exercise', sets: 3, lo: 8, hi: 12 }); touchPerson(mine); break; }
       case 'look': setLook(b.dataset.k, b.dataset.v); break;
       case 'reset-look': { mine.settings = mine.settings || {}; mine.settings.look = Object.assign({}, LOOK_DEFAULT); touchPerson(mine); break; }
@@ -657,7 +659,7 @@
   if (me && DB.people[me]) {
     const td = today(), live = program(DB.people[me]).days.find(d => {
       const s = DB.sessions[sid(me, td, d.id)];
-      return d.kind === 'lift' && s && !s.done && Object.values(s.sets || {}).some(a => loggedSets(a).length);
+      return isLog(d) && s && !s.done && Object.values(s.sets || {}).some(a => loggedSets(a).length);
     });
     if (live) { ui.open = sid(me, td, live.id); ui.tab = 'log'; }
   }

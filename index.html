@@ -181,7 +181,7 @@
 <script>
 (() => {
   'use strict';
-  const BUILD = '2.4';
+  const BUILD = '2.5';
   const SB_URL = 'https://twfrvoelwdizseunrrzj.supabase.co';
   const SB_KEY = 'sb_publishable_4ZsqPQ8cCckNizfdbugc4w_F9PDlwvD';
   const K = { me: 'by:me', cache: 'by:cache', dirty: 'by:dirty', look: 'by:look' };
@@ -569,6 +569,26 @@
   }
   const findEx = (dayId, exId) => { const d = dayById(DB.people[me], dayId); return d && d.ex.find(e => e.id === exId); };
 
+  // fill empty weight boxes with last session's weights; reps stay empty so a set only counts once done
+  function prefillWeights(s) {
+    if (!s || s.done || s.person_id !== me) return;
+    const d = dayById(DB.people[me], s.day_id); if (!isLog(d)) return;
+    let changed = false;
+    for (const e of d.ex) {
+      const cur = s.sets[e.id] || [];
+      if (cur.some(x => x && (has(x.w) || has(x.r)))) continue;
+      const prev = historyFor(me, e.id, s.date)[0]; if (!prev) continue;
+      const ps = loggedSets(prev.sets[e.id]); if (!ps.length) continue;
+      const arr = [];
+      for (let n = 0; n < e.sets; n++) {
+        const w = (ps[n] || ps[ps.length - 1]).w;
+        arr.push({ w: has(w) ? String(w) : '', r: '' });
+      }
+      if (arr.some(x => has(x.w))) { s.sets[e.id] = arr; changed = true; }
+    }
+    if (changed) touchSession(s);
+  }
+
   document.addEventListener('click', ev => {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.parentElement.id === 'tabs') { ui.tab = b.dataset.tab; ui.settings = false; ui.confirm = null; render(); scrollTo(0, 0); return; }
@@ -589,6 +609,7 @@
       case 'check': { if (ro()) return; const s = getSession(me, date, day, true); s.done = true; touchSession(s); break; }
       case 'undo': { if (ro()) return; const s = getSession(me, date, day); if (s) { s.done = false; touchSession(s); } break; }
       case 'open': { const pid = ui.view; if (!ro()) { getSession(pid, date, day, true); } if (!DB.sessions[sid(pid, date, day)]) return;
+        prefillWeights(DB.sessions[sid(pid, date, day)]);
         ui.open = sid(pid, date, day); ui.tab = 'log'; render(); scrollTo(0, 0); return; }
       case 'finish': { const s = DB.sessions[ui.open]; s.done = true; touchSession(s); ui.tab = 'week'; ui.week = mondayOf(s.date); toast('Workout saved'); render(); scrollTo(0, 0); return; }
       case 'reopen': { const s = DB.sessions[ui.open]; s.done = false; touchSession(s); break; }
@@ -625,7 +646,16 @@
       const exId = t.closest('.ex').dataset.ex, n = Number(t.dataset.n);
       const arr = s.sets[exId] = s.sets[exId] || [];
       arr[n] = arr[n] || { w: '', r: '' };
+      const old = arr[n][t.dataset.f];
       arr[n][t.dataset.f] = t.value.trim().replace(',', '.');
+      if (t.dataset.f === 'w') {
+        const box = t.closest('.ex');
+        for (let k = n + 1; k < arr.length; k++) {
+          if (!arr[k] || has(arr[k].r) || arr[k].w !== old) break;
+          arr[k].w = arr[n].w;
+          const inp = box.querySelector(`input[data-f="w"][data-n="${k}"]`); if (inp) inp.value = arr[k].w;
+        }
+      }
       const e = dayById(DB.people[me], s.day_id).ex.find(x => x.id === exId);
       t.closest('tr').classList.toggle('hit', has(arr[n].r) && Number(arr[n].r) >= e.hi);
       touchSession(s);
